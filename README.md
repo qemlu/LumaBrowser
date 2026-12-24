@@ -1,8 +1,8 @@
 # 微澜浏览器 · Luma Browser
 
-**推荐给经常在 Android 手机上逛过客岛的 Gorkor 用户。** 微澜是一款独立开发的轻量浏览器，主要为[过客岛网页版](https://group.gorkor.com/)优化阅读体验。它也能打开其他 HTTPS 网站，但如果你平时不用过客岛，继续用惯用的浏览器就好。
+**推荐给经常在 Android 手机上逛过客岛的 Gorkor 用户。** 微澜是一款独立开发的轻量浏览器，主要为[过客岛网页版](https://group.gorkor.com/)优化阅读体验。也可浏览其他 HTTPS 网站。
 
-[隐私政策与用户协议](PRIVACY.md) · [反馈问题](https://github.com/qemlu/LumaBrowser/issues)
+[下载 Android 安装包（预发布版）](https://github.com/qemlu/LumaBrowser/releases/download/v2.0.0-rc.14/Luma-2.0-RC.apk) · [版本记录](https://github.com/qemlu/LumaBrowser/releases) · [隐私政策与用户协议](PRIVACY.md) · [反馈问题](https://github.com/qemlu/LumaBrowser/issues)
 
 ## 逛过客岛时，微澜能帮上什么忙？
 
@@ -39,8 +39,8 @@ python build.py
 
 ## 源码导览
 
-- `Browser.java` 管理 WebView、页面导航、设置和回复编辑。
-- `reading.js` 适配过客岛的阅读与交互，`night.js` 处理通用夜间配色，`pull.js` 处理下拉刷新。
-- `AndroidManifest.xml`、`Publisher.java` 和 `wave.xml` 分别包含应用声明、维护者信息和图标。
+- [应用代码](src/main/java/app/luma/browser) 管理网页导航、设置和回复编辑。
+- [网页适配](src/main/assets) 处理阅读配色和手势操作。
+- [应用声明](src/main/AndroidManifest.xml) 和 [图标资源](src/main/res/drawable) 位于同一源码目录。
 
 反馈问题时请提供手机型号、Android 与 WebView 版本、复现步骤。请遮挡截图中的个人信息，勿上传登录凭证。

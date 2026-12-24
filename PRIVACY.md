@@ -2,9 +2,7 @@
 
 GitHub 维护者 [qemlu](https://github.com/qemlu) · [公开反馈](https://github.com/qemlu/LumaBrowser/issues)
 
-
-
-微澜浏览器 2.0
+## 微澜浏览器 2.0
 
 访问网页时，系统 WebView 直接向你选择的网站及其加载的资源服务请求数据，对方可收到 IP 地址、浏览器信息、Cookie 及你提交的内容。网站按各自政策处理数据。
 

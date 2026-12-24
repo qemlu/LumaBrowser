@@ -5,7 +5,11 @@ import os, subprocess, zipfile, tempfile, shutil, secrets, sys, hashlib, re
 root = Path(__file__).resolve().parent
 os.chdir(root)
 release = '--release' in sys.argv
-config = Path('Publisher.java').read_text(encoding='utf8')
+src = root / 'src/main'
+def source(name):
+    return src / 'java/app/luma/browser' / name if name.endswith('.java') else src / name
+
+config = source('Publisher.java').read_text(encoding='utf8')
 if release:
     for field in ('NAME','ISSUES'):
         if not re.search(field + r'\s*=\s*"[^"\s][^"]*"', config):
@@ -40,7 +44,7 @@ if not key.exists():
     run(jdk/'keytool.exe','-genkeypair','-alias','browser','-keystore',key,'-storepass:file',pw,'-keyalg','RSA','-keysize',3072,'-validity',10000,'-dname','CN=Luma Browser')
 files=['AndroidManifest.xml','Browser.java','Publisher.java','assets/reading.js','assets/night.js','assets/pull.js','res/drawable/wave.xml']
 for name in files:
-    data=Path(Path(name).name).read_bytes()
+    data=source(name).read_bytes()
     if any(marker in data for marker in (b'gk_user_auth',b'seed_cookie',b'getCookie(',b'setCookie(')):
         raise SystemExit('Unexpected credential handling in '+name)
 out=Path('dist')
@@ -50,7 +54,7 @@ with tempfile.TemporaryDirectory() as tmp:
     d=Path(tmp)
     for name in files:
         (d/name).parent.mkdir(parents=True,exist_ok=True)
-        shutil.copyfile(Path(name).name,d/name)
+        shutil.copyfile(source(name),d/name)
     run(bt/'aapt2.exe','compile','--dir',d/'res','-o',d/'res.zip')
     run(bt/'aapt2.exe','link','-I',sdk,'--manifest',d/'AndroidManifest.xml','-A',d/'assets','-o',d/'base.apk',d/'res.zip')
     run(jdk/'javac.exe','-encoding','UTF-8','--release','8','-classpath',sdk,'-d',d,d/'Browser.java',d/'Publisher.java')

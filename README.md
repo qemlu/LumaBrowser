@@ -1,5 +1,7 @@
 # 微澜浏览器 · Luma Browser
 
+[![人工主导 · AI 生成](docs/development.svg)](#开发分工)
+
 **推荐给经常在 Android 手机上逛过客岛的 Gorkor 用户。** 微澜是一款独立开发的轻量浏览器，主要为[过客岛网页版](https://group.gorkor.com/)优化阅读体验。也可浏览其他 HTTPS 网站。
 
 [下载 Android 安装包（预发布版）](https://github.com/qemlu/LumaBrowser/releases/download/v2.0.0-rc.17/Luma-2.0-RC.apk) · [版本记录](https://github.com/qemlu/LumaBrowser/releases) · [隐私政策与用户协议](PRIVACY.md) · [反馈问题](https://github.com/qemlu/LumaBrowser/issues)
@@ -44,3 +46,14 @@ python build.py
 - [应用声明](src/main/AndroidManifest.xml) 和 [图标资源](src/main/res/drawable) 位于同一源码目录。
 
 反馈问题时请提供手机型号、Android 与 WebView 版本、复现步骤。请遮挡截图中的个人信息，勿上传登录凭证。
+
+## 开发分工
+
+**人工主导 · AI 生成**。微澜的主要代码和文档由 OpenAI Codex 根据开发者的需求生成。开发者决定功能取舍，在实际使用中验证效果，并决定何时发布。
+
+| 环节 | 开发者 | OpenAI Codex |
+| --- | --- | --- |
+| 产品与设计 | 提出使用场景，确定交互和视觉风格 | 提供方案，实现界面和交互 |
+| 编码与修复 | 描述问题，提供截图和复现步骤 | 编写主要代码，排查并修复问题 |
+| 测试与发布 | 在真机上试用，验收功能，决定是否发布 | 辅助构建、模拟器测试和发布操作 |
+| 文档 | 确定面向的用户和介绍重点 | 起草并修改项目介绍、使用说明和更新日志 |

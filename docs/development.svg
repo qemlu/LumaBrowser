@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="232" height="24" viewBox="0 0 232 24" role="img" aria-label="Human Directed · AI Generated">
+  <title>Human Directed · AI Generated</title>
+  <rect width="232" height="24" rx="6" fill="#106962"/>
+  <path fill="#30323D" d="M123 0H226Q232 0 232 6V18Q232 24 226 24H123Z"/>
+  <g fill="#FFF" text-anchor="middle" font-family="Verdana,Arial,sans-serif" font-size="12">
+    <text x="61.5" y="16.5">Human Directed</text>
+    <text x="177.5" y="16.5">AI Generated</text>
+  </g>
+</svg>

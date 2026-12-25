@@ -1,7 +1,25 @@
-(function(night,site){
+(function(night,site,automatic){
   if(window!==top || location.origin!==site || !document.body)return;
   const key=Symbol.for('app.luma.pull');
   if(window[key])window[key]();
+  // Only inspect the touched scroll chain. Native code receives a boolean.
+  const hideKey=Symbol.for('app.luma.canHide');
+  let originNode=null;
+  function remember(e){
+    originNode=e.touches.length===1 ? e.target : null;
+  }
+  window[hideKey]=()=>{
+    if(!originNode || !originNode.isConnected || getSelection().toString() ||
+       originNode.closest('input,textarea,select,[contenteditable],video,canvas,[role=dialog]') ||
+       document.querySelector('input:focus,textarea:focus,[contenteditable]:focus') ||
+       (window.visualViewport && visualViewport.scale>1.01))return false;
+    for(let el=originNode;el && el!==document.documentElement;el=el.parentElement){
+      if(el.scrollTop>0)return true;
+      if(el.scrollHeight>el.clientHeight+1 && /auto|scroll/.test(getComputedStyle(el).overflowY))return false;
+    }
+    return scrollY>0 || document.documentElement.scrollHeight<=innerHeight+1;
+  };
+  if(automatic)addEventListener('touchstart',remember,{capture:true,passive:true});
   let start=null, badge=null, ready=false, busy=false, timeout;
   function reset(){
     clearTimeout(timeout);
@@ -58,6 +76,8 @@
   const handlers={touchstart:begin,touchmove:move,touchend:end,touchcancel:reset,pagehide:reset};
   for(const name in handlers)addEventListener(name,handlers[name],{capture:true,passive:name!=='touchend'});
   window[key]=()=>{
+    removeEventListener('touchstart',remember,true);
+    delete window[hideKey];
     reset();
     for(const name in handlers)removeEventListener(name,handlers[name],true);
   };

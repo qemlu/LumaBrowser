@@ -109,7 +109,7 @@ public class Browser extends Activity {
         decor.setSystemUiVisibility(dark?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR |
                                           View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
     }
-    void theme(){
+    private void applyPalette(){
         int mode=prefs.getInt("theme",0);
         dark=mode==2 || (mode==0 && (getResources().getConfiguration().uiMode&48)==32);
         bg=dark?0xff151519:0xfffafcfb;
@@ -117,6 +117,9 @@ public class Browser extends Activity {
         soft=dark?0xff26262e:0xffe8f1ee;
         accent=dark?0xffc79ab1:0xff096e60;
         systemBars(getWindow(),bg);
+    }
+    void theme(){
+        applyPalette();
         root.setBackgroundColor(bg);
         main.setBackgroundColor(bg);
         pageCover.setBackgroundColor(bg);
@@ -160,12 +163,131 @@ public class Browser extends Activity {
         domain.setText(name);
         domain.setContentDescription(name+"，查看网址");
     }
+    private FrameLayout barSlot;
+    private android.animation.ValueAnimator slide;
+    private boolean autoBar, collapsed, edgeTap, tracking, moved, keyboard;
+    private float downX, downY, pivotY, lowestY;
+    private long keepVisibleUntil;
+    private int motion;
+    private String lastAddress;
+
+    private void revealBar(){
+        motion++;
+        tracking=false;
+        if(collapsed)setCollapsed(false);
+    }
+    private void setCollapsed(boolean hide){
+        if(collapsed==hide || barSlot==null)return;
+        collapsed=hide;
+        if(!hide)keepVisibleUntil=SystemClock.uptimeMillis()+800;
+        if(slide!=null)slide.cancel();
+        int height=hide?0:dp(56);
+        slide=android.animation.ValueAnimator.ofInt(barSlot.getLayoutParams().height,height);
+        slide.setDuration(hide?220:160);
+        slide.setInterpolator(new android.view.animation.DecelerateInterpolator());
+        slide.addUpdateListener(a->{
+            ViewGroup.LayoutParams lp=barSlot.getLayoutParams();
+            lp.height=(Integer)a.getAnimatedValue();
+            barSlot.setLayoutParams(lp);
+        });
+        slide.start();
+    }
     void placeBar(){
-        main.removeView(bar);
-        main.removeView(progress);
+        revealBar();
+        if(slide!=null)slide.cancel();
+        autoBar=prefs.getBoolean("autoBar",false);
+        if(barSlot==null)barSlot=new FrameLayout(this);
+        main.removeView(barSlot);
+        barSlot.removeAllViews();
         boolean bottom=prefs.getBoolean("bottom",false);
-        main.addView(progress,bottom?1:0,new LinearLayout.LayoutParams(-1,dp(2)));
-        main.addView(bar,bottom?2:0,new LinearLayout.LayoutParams(-1,dp(54)));
+        int anchor=bottom?Gravity.TOP:Gravity.BOTTOM;
+        FrameLayout.LayoutParams controls=new FrameLayout.LayoutParams(-1,dp(54),anchor);
+        if(bottom)controls.topMargin=dp(2);else controls.bottomMargin=dp(2);
+        barSlot.addView(bar,controls);
+        barSlot.addView(progress,new FrameLayout.LayoutParams(-1,dp(2),anchor));
+        main.addView(barSlot,bottom?1:0,new LinearLayout.LayoutParams(-1,dp(56)));
+    }
+    private void tryCollapse(){
+        if(collapsed || keyboard || startPage!=null || !autoBar ||
+           SystemClock.uptimeMillis()<keepVisibleUntil || pageCover.getVisibility()==View.VISIBLE)return;
+        int id=motion;
+        WebView source=web;
+        // Check the actual scroll container, including nested island lists.
+        source.evaluateJavascript("(function(){var check=window[Symbol.for('app.luma.canHide')];"+
+                "return typeof check==='function' && check()})()",result->{
+            if(id==motion && autoBar && !keyboard && source==web && startPage==null &&
+               hasWindowFocus() && "true".equals(result))setCollapsed(true);
+        });
+    }
+    private boolean barTouch(View view,MotionEvent event){
+        if(!autoBar)return false;
+        int action=event.getActionMasked();
+        float x=event.getRawX(), y=event.getRawY();
+        if(action==MotionEvent.ACTION_DOWN){
+            motion++;
+            downX=x;downY=pivotY=lowestY=y;
+            moved=false;
+            float edge=prefs.getBoolean("bottom",false)?view.getHeight()-event.getY():event.getY();
+            edgeTap=collapsed && edge<=dp(10);
+            tracking=!edgeTap;
+            return edgeTap;
+        }
+        if(edgeTap){
+            if(action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL){
+                edgeTap=false;
+                if(action==MotionEvent.ACTION_UP && Math.hypot(x-downX,y-downY)<dp(10))
+                    revealBar();
+            }
+            return true;
+        }
+        if(!tracking)return false;
+        if(event.getPointerCount()!=1 || action==MotionEvent.ACTION_CANCEL){
+            tracking=false;motion++;return false;
+        }
+        if(action==MotionEvent.ACTION_MOVE){
+            float dx=Math.abs(x-downX),dy=Math.abs(y-downY);
+            if(!moved){
+                if(event.getEventTime()-event.getDownTime()>=ViewConfiguration.getLongPressTimeout()){
+                    tracking=false;return false;
+                }
+                if(Math.max(dx,dy)<dp(6))return false;
+                if(dx>dy){tracking=false;return false;}
+                moved=true;
+            }
+            lowestY=Math.min(lowestY,y);
+            if(y-lowestY>=dp(12)){
+                // Cancel any pending scroll check when the user reverses direction.
+                motion++;
+                lowestY=pivotY=y;
+                if(collapsed)revealBar();
+            }else if(!collapsed){
+                pivotY=Math.max(pivotY,y);
+                if(pivotY-y>=dp(48)){
+                    pivotY=y;
+                    tryCollapse();
+                }
+            }
+        }
+        if(action==MotionEvent.ACTION_UP){
+            tracking=false;
+            if(collapsed && !moved){
+                // An external keyboard may leave the window at its original height.
+                final int id=motion;
+                view.postDelayed(()->{
+                    if(id!=motion || !collapsed || view!=web)return;
+                    web.evaluateJavascript("!!document.querySelector('input:focus,textarea:focus,[contenteditable]:focus')",
+                        result->{if(id==motion && view==web && "true".equals(result))revealBar();});
+                },120);
+            }
+        }
+        return false;
+    }
+    private void checkKeyboard(){
+        if(!autoBar || web==null)return;
+        Rect frame=new Rect();
+        root.getWindowVisibleDisplayFrame(frame);
+        keyboard=getWindow().getDecorView().getHeight()-frame.bottom>dp(100);
+        if(keyboard && collapsed)revealBar();
     }
     boolean darkPage(String url){
         return dark && (!community(url) || prefs.getBoolean("night",true));
@@ -204,7 +326,7 @@ public class Browser extends Activity {
         }
         boolean smart=darkPage(url);
         String site=origin(url).toLowerCase(Locale.ROOT).replaceFirst(":443$","");
-        web.evaluateJavascript(pullScript+"("+smart+","+org.json.JSONObject.quote(site)+")",null);
+        web.evaluateJavascript(pullScript+"("+smart+","+org.json.JSONObject.quote(site)+","+autoBar+")",null);
         if(community(url)){
             web.evaluateJavascript(script+"("+smart+","+prefs.getBoolean("space",true)+")",ready);
         }else if(!engineDark){
@@ -212,6 +334,7 @@ public class Browser extends Activity {
         }else if(ready!=null)ready.onReceiveValue(null);
     }
     void back(){
+        revealBar();
         if(startPage==null && pageCover.getVisibility()==View.VISIBLE){
             web.stopLoading();
             showStart();
@@ -233,6 +356,7 @@ public class Browser extends Activity {
         main.setVisibility(View.VISIBLE);
     }
     void visit(String url){
+        revealBar();
         // Cover the previous compositor frame before making the browser visible.
         String previous=web.getUrl();
         boolean fragmentOnly=previous!=null && !url.equals(previous)
@@ -260,7 +384,30 @@ public class Browser extends Activity {
             }
         });
     }
+    private void addBrand(LinearLayout card){
+        View logo=new View(this){
+            protected void onDraw(Canvas c){
+                c.scale(getWidth()/80f,getHeight()/80f);
+                Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+                p.setColor(dark?0xffffd5ba:0xffffdd99);
+                c.drawCircle(51,24,9,p);
+                p.setColor(dark?0xff371f30:0xffedfffa);
+                p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(4.5f);p.setStrokeCap(Paint.Cap.ROUND);
+                for(int y:new int[]{41,54}){
+                    Path wave=new Path();wave.moveTo(15,y);
+                    wave.cubicTo(33,y-16,47,y+16,65,y);c.drawPath(wave,p);
+                }
+            }
+        };
+        logo.setBackground(pill(accent,21));
+        card.addView(logo,dp(72),dp(72));
+        TextView brand=label(getApplicationInfo().loadLabel(getPackageManager()).toString(),25,ink);
+        brand.setTypeface(Typeface.DEFAULT_BOLD);
+        brand.setLetterSpacing(.06f);
+        card.addView(brand,-1,dp(64));
+    }
     void showStart(){
+        revealBar();
         navigation++;
         waitingForStart=false;
         pageCover.setVisibility(View.GONE);
@@ -283,26 +430,7 @@ public class Browser extends Activity {
         LinearLayout card=row(true);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
         body.addView(card,Math.max(dp(180),width),-2);
-        View logo=new View(this){
-            protected void onDraw(Canvas c){
-                c.scale(getWidth()/80f,getHeight()/80f);
-                Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
-                p.setColor(dark?0xffffd5ba:0xffffdd99);
-                c.drawCircle(51,24,9,p);
-                p.setColor(dark?0xff371f30:0xffedfffa);
-                p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(4.5f);p.setStrokeCap(Paint.Cap.ROUND);
-                for(int y:new int[]{41,54}){
-                    Path wave=new Path();wave.moveTo(15,y);
-                    wave.cubicTo(33,y-16,47,y+16,65,y);c.drawPath(wave,p);
-                }
-            }
-        };
-        logo.setBackground(pill(accent,21));
-        card.addView(logo,dp(72),dp(72));
-        TextView brand=label(getApplicationInfo().loadLabel(getPackageManager()).toString(),25,ink);
-        brand.setTypeface(Typeface.DEFAULT_BOLD);
-        brand.setLetterSpacing(.06f);
-        card.addView(brand,-1,dp(64));
+        addBrand(card);
         LinearLayout entry=row(false);
         entry.setBackground(pill(soft,19));
         entry.setPadding(dp(16),dp(6),dp(6),dp(6));
@@ -351,16 +479,27 @@ public class Browser extends Activity {
         if(url.equalsIgnoreCase("https://group.gorkor.com") || url.equalsIgnoreCase("https://group.gorkor.com/"))return HOME;
         return url;
     }
-    public void onBackPressed(){back();}
+    public void onBackPressed(){if(web==null)finish();else back();}
     public void onConfigurationChanged(Configuration c){
+        revealBar();
         super.onConfigurationChanged(c);
-        if(web==null)return;
+        if(web==null){
+            if(!isFinishing() && !accepted())recreate();
+            return;
+        }
         theme();
         if(settingsScroll!=null && sheet!=null && sheet.isShowing())renderSettings();
     }
     public void onCreate(Bundle state){
         super.onCreate(state);
         prefs=getSharedPreferences("local",0);
+        if(!accepted()){
+            welcome();
+            return;
+        }
+        startBrowser();
+    }
+    private void startBrowser(){
         if(!prefs.contains("startMode")){
             int legacy=prefs.getInt("startup",-1);
             int mode=legacy==2?CUSTOM:legacy==0?START_HOME:AUTO;
@@ -386,6 +525,7 @@ public class Browser extends Activity {
         root=new FrameLayout(this);
         root.addView(main,-1,-1);
         root.setFitsSystemWindows(true);
+        root.getViewTreeObserver().addOnGlobalLayoutListener(this::checkKeyboard);
         setContentView(root);
         newWeb();
         viewport=new FrameLayout(this);
@@ -398,15 +538,14 @@ public class Browser extends Activity {
         placeBar();
         progress.setVisibility(View.INVISIBLE);
         theme();
-        boolean first=!prefs.getBoolean("noticed",false);
-        if(first || skipStartup)showStart();
+        if(skipStartup)showStart();
         else {
             String dest=prefs.getString("custom","");
             if(prefs.getInt("startMode",AUTO)==CUSTOM && origin(dest)!=null)visit(dest);
             else showStart();
         }
         skipStartup=false;
-        if(first)welcome();
+
     }
     void newWeb(){
         engineDark=false;
@@ -414,6 +553,11 @@ public class Browser extends Activity {
         pageDark=(appearance==2 || appearance==0 && (getResources().getConfiguration().uiMode&48)==32);
         webContext=new ContextThemeWrapper(this,pageDark?android.R.style.Theme_Material_NoActionBar:android.R.style.Theme_Material_Light_NoActionBar);
         web=new WebView(webContext);
+        web.setOnTouchListener(this::barTouch);
+        web.setOnScrollChangeListener((v,x,y,oldX,oldY)->{
+            // Expanding the viewport can itself clamp a short page to zero.
+            if(collapsed && oldY>0 && y==0 && v.canScrollVertically(1))revealBar();
+        });
         CookieManager.getInstance().setAcceptThirdPartyCookies(web,prefs.getBoolean("third",false));
         WebSettings s=web.getSettings();
         s.setBuiltInZoomControls(true);s.setDisplayZoomControls(false);
@@ -456,6 +600,8 @@ public class Browser extends Activity {
             }
             public void onPageStarted(WebView v,String url,Bitmap b){
                 if(v!=web)return;
+                revealBar();
+                lastAddress=url;
                 navigation++;
                 waitingForStart=false;
                 if(startPage==null && community(url) && darkPage(url))
@@ -474,7 +620,12 @@ public class Browser extends Activity {
                 showStart();
                 toast("网页加载失败，请检查网络后重试");
             }
-            public void doUpdateVisitedHistory(WebView v,String url,boolean reload){if(v==web)update(url);}
+            public void doUpdateVisitedHistory(WebView v,String url,boolean reload){
+                if(v!=web)return;
+                if(!TextUtils.equals(lastAddress,url))revealBar();
+                lastAddress=url;
+                update(url);
+            }
             public void onPageFinished(WebView v,String url){
                 if(v!=web)return;
                 update(v.getUrl());
@@ -494,6 +645,8 @@ public class Browser extends Activity {
         web=null;
     }
     public void onDestroy(){
+        if(slide!=null)slide.cancel();
+        if(policyPage!=null)policyPage.dismiss();
         finishWebDialog(null);
         if(confirmation!=null)confirmation.dismiss();
         if(sheet!=null)sheet.dismiss();
@@ -537,6 +690,7 @@ public class Browser extends Activity {
         else result.confirm();
     }
     private void webCard(String url,String message,String value,JsResult result,WebDialog kind){
+        revealBar();
         if(isFinishing() || isDestroyed() || pendingWebResult!=null){result.cancel();return;}
         pendingWebResult=result;
         Dialog dialog=new Dialog(this,dark?android.R.style.Theme_Material_Dialog_NoActionBar:
@@ -548,7 +702,10 @@ public class Browser extends Activity {
         boolean deleting=!alert && deleteQuestion(url,message);
         boolean prompt=kind==WebDialog.PROMPT && !deleting;
         String note=message==null?"":message.trim();
-        boolean search=prompt && community(url) && note.contains("岛名");
+        boolean islandPrompt=prompt && community(url);
+        boolean search=islandPrompt && note.equals("请输入岛名");
+        boolean rename=islandPrompt && (note.equals("更新岛名") || note.equals("修改岛名"));
+        boolean islandName=search || rename;
         String host=url==null?null:Uri.parse(url).getHost();
         LinearLayout box=row(true);
         box.setPadding(dp(20),dp(20),dp(20),dp(15));
@@ -558,7 +715,7 @@ public class Browser extends Activity {
         origin.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         origin.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         box.addView(origin,-1,dp(20));
-        TextView title=label(deleting?"确认删除":search?"搜索过客岛":prompt?"输入内容":alert?"提示":"请确认",20,ink);
+        TextView title=label(deleting?"确认删除":search?"搜索过客岛":rename?"更新岛名":prompt?"输入内容":alert?"提示":"请确认",20,ink);
         title.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         box.addView(title,-1,dp(44));
@@ -573,19 +730,19 @@ public class Browser extends Activity {
         body.setLineSpacing(dp(3),1);
         body.setPadding(0,0,0,dp(10));
         scroll.addView(body,-1,-2);
-        if(!search && !note.isEmpty())box.addView(scroll,-1,-2);
+        if(!islandName && !note.isEmpty())box.addView(scroll,-1,-2);
         EditText field=prompt?new EditText(dialog.getContext()):null;
         Runnable submit=()->{
             String text=prompt?field.getText().toString():deleting && value!=null?value:"";
-            if(search && text.trim().isEmpty()){field.requestFocus();return;}
-            finishWebDialog(search?text.trim():text);
+            if(islandName && text.trim().isEmpty()){field.requestFocus();return;}
+            finishWebDialog(islandName?text.trim():text);
         };
         if(prompt){
             field.setSingleLine();
             field.setTextSize(16);
             field.setTextColor(ink);
             field.setHintTextColor(dark?0xffa7a7b1:0xff627970);
-            field.setHint(search?"请输入岛名":"请输入内容");
+            field.setHint(search?"请输入岛名":rename?"请输入新岛名":"请输入内容");
             field.setText(value);
             field.selectAll();
             field.setPadding(dp(15),0,dp(15),0);
@@ -605,7 +762,7 @@ public class Browser extends Activity {
             button(actions,"取消",false,()->finishWebDialog(null));
             actions.addView(new View(this),dp(6),1);
         }
-        button(actions,deleting?"删除":search?"搜索":alert?"知道了":"确定",true,submit);
+        button(actions,deleting?"删除":search?"搜索":rename?"更新":alert?"知道了":"确定",true,submit);
         box.addView(actions,-1,-2);
         ScrollView viewport=new ScrollView(this);
         viewport.addView(box,-1,-2);
@@ -627,6 +784,7 @@ public class Browser extends Activity {
         return message.replaceAll("[\\s\\p{Z}]+","").matches("(?i)[@＠]过客ID[:：]?[0-9]+[:：]?");
     }
     private void openReply(String message,String value,JsPromptResult result){
+        revealBar();
         if(isFinishing() || isDestroyed() || pendingWebResult!=null){result.cancel();return;}
         pendingKind=WebDialog.PROMPT;
         pendingWebResult=result;
@@ -770,6 +928,7 @@ public class Browser extends Activity {
         box.addView(line,lp);
     }
     void settings(){
+        revealBar();
         sheet=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
         sheet.setCanceledOnTouchOutside(false);
         renderSettings();
@@ -813,6 +972,11 @@ public class Browser extends Activity {
                 placeBar();if(startPage!=null)showStart();renderSettings();
             });
         }
+        separator(general);
+        toggle(general,"自动隐藏导航栏","autoBar",false);
+        TextView hint=caption("上滑收起，下滑或轻点原位置的屏幕边缘唤出",12,dark?0xffaaaab5:0xff607570);
+        hint.setPadding(dp(3),0,dp(3),dp(10));
+        general.addView(hint,-1,-2);
         separator(general);
         settingLabel(general,"网页字号");
         LinearLayout zooms=row(false);general.addView(zooms,-1,-2);
@@ -994,6 +1158,11 @@ public class Browser extends Activity {
         sw.setChecked(prefs.getBoolean(key,initial));
         sw.setOnCheckedChangeListener((v,on)->{
             prefs.edit().putBoolean(key,on).apply();
+            if(key.equals("autoBar")){
+                autoBar=on;
+                revealBar();
+                checkKeyboard();
+            }
             if(key.equals("third"))CookieManager.getInstance().setAcceptThirdPartyCookies(web,on);
             else reading();
         });
@@ -1064,11 +1233,18 @@ public class Browser extends Activity {
         t.setTextIsSelectable(true);
         box.addView(t,-1,-2);
     }
+    // Bump this independently of the APK version for material policy changes.
+    private static final int POLICY_VERSION=1;
+    private Dialog policyPage;
+    private boolean accepted(){
+        return prefs.getInt("acceptedPolicyVersion",0)==POLICY_VERSION &&
+               prefs.getLong("acceptedAt",0)>0;
+    }
     private void document(int i){
         String[] titles={"隐私政策","用户协议","第三方网站声明","联系与投诉反馈"};
         String owner=Publisher.NAME+"\n"+Publisher.ISSUES;
         String[] pages={
-            owner+"\n\n微澜浏览器 2.0\n\n访问网页时，系统 WebView 直接向你选择的网站及其加载的资源服务请求数据，对方可收到 IP 地址、浏览器信息、Cookie 及你提交的内容。网站按各自政策处理数据。\n\n为显示网页、保持登录和记住偏好，设备本地可保存网站 Cookie、缓存、网页存储、常用网站与设置。后退历史保留在当前浏览会话。默认模式下首次访问过客岛会在本机将过客岛入口设为自定义启动页。选择首页可关闭此行为。手动设置的网址仅保存域名和路径。站点数据保留至网站设定的有效期、系统回收或你主动清除。设置和常用网站保留到修改、移除或清除应用数据。\n\n搜索词只在主动提交时发送到选择的搜索引擎。第三方 Cookie 默认关闭。夜间模式会在本机适配网页颜色。过客岛全屏回复只在你点击添加后把内容交回网页。应用没有广告、统计 SDK 或开发者数据上传服务。\n\n在常用网站管理、设置的隐私与安全中可查看、调整或清除相关数据。清除全部应用数据可重置本地偏好。联系与投诉反馈入口可用于提出隐私问题。GitHub Issues 中的账号名和提交内容会公开，请勿填写个人资料、登录凭证或私密内容。",
+            owner+"\n\n微澜浏览器 2.0\n\n访问网页时，系统 WebView 直接向你选择的网站及其加载的资源服务请求数据，对方可收到 IP 地址、浏览器信息、Cookie 及你提交的内容。网站按各自政策处理数据。\n\n您点击「同意并继续」后，微澜仅在本机记录协议版本和确认时间，用于判断是否需要再次提示。清除应用全部数据或卸载后，记录将被删除。\n\n为显示网页、保持登录和记住偏好，设备本地可保存网站 Cookie、缓存、网页存储、常用网站与设置。后退历史保留在当前浏览会话。默认模式下首次访问过客岛会在本机将过客岛入口设为自定义启动页。选择首页可关闭此行为。手动设置的网址仅保存域名和路径。站点数据保留至网站设定的有效期、系统回收或你主动清除。设置和常用网站保留到修改、移除或清除应用数据。\n\n搜索词只在主动提交时发送到选择的搜索引擎。第三方 Cookie 默认关闭。夜间模式会在本机适配网页颜色。过客岛全屏回复只在你点击添加后把内容交回网页。应用没有广告、统计 SDK 或开发者数据上传服务。\n\n在常用网站管理、设置的隐私与安全中可查看、调整或清除相关数据。清除全部应用数据可重置本地偏好。联系与投诉反馈入口可用于提出隐私问题。GitHub Issues 中的账号名和提交内容会公开，请勿填写个人资料、登录凭证或私密内容。",
             "微澜浏览器提供 HTTPS 网页浏览、本机偏好设置及可选的显示辅助。请合法使用，尊重他人隐私、知识产权及所访问网站的服务协议。\n\n第三方页面的登录、内容发布、交易及账号管理由对应网站提供。提交内容前请检查网址和接收方。网站更新可能影响适配效果，可随时关闭适配。未成年人请在监护人指导下使用。\n\n你可以停止使用并卸载应用。发生问题可通过设置中的联系与投诉反馈入口联系我们。你的法定权利不受影响。",
             "微澜是独立浏览器，与过客岛、百度等网站没有隶属或官方合作关系。网站名称仅用于标识访问目的地。常用网站可移除，不会在本地首页预加载。\n\n网站内容由对应网站及其用户提供，相关权利归各权利人所有。网页配色、评论留白和回复编辑可在设置中关闭。",
             owner+"\n\nGitHub Issues 公开可见，可提交产品建议、适配问题或仅说明需要联系维护者。请勿在公开反馈中提供个人资料。请描述问题发生的页面和操作，避免发送账号凭证、个人私信或未打码的截图。"
@@ -1081,6 +1257,13 @@ public class Browser extends Activity {
         page.addView(head,-1,dp(56));
         ScrollView scroll=new ScrollView(this);
         box.setPadding(dp(22),dp(10),dp(22),dp(30));
+        if(i<2){
+            long time=prefs.getLong("acceptedAt",0);
+            String state="协议版本 "+POLICY_VERSION;
+            if(accepted())state+="  ·  "+(i==0?"知悉于 ":"同意于 ")+
+                    new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.CHINA).format(new java.util.Date(time));
+            box.addView(caption(state,13,accent),-1,-2);
+        }
         paragraph(box,pages[i]);
         if(i==3)option(box,"打开 GitHub Issues",()->{
             Intent view=new Intent(Intent.ACTION_VIEW,Uri.parse(Publisher.ISSUES));
@@ -1090,16 +1273,41 @@ public class Browser extends Activity {
         scroll.addView(box,-1,-2);page.addView(scroll,-1,-1);
         d.setContentView(page);d.getWindow().setLayout(-1,-1);
         systemBars(d.getWindow(),bg);
+        policyPage=d;
+        d.setOnDismissListener(ignored->{if(policyPage==d)policyPage=null;});
         d.show();
     }
     private void welcome(){
-        LinearLayout box=panel("欢迎使用微澜");
-        sheet.setCancelable(false);
-        paragraph(box,"首页和偏好设置保存在本机。访问网页后，网站会接收网络请求并可能保存登录状态。你可以在设置中清除网站数据或关闭网页适配。");
-        option(box,"隐私政策",()->document(0));
+        // Show local content only. WebView and startup navigation wait for acceptance.
+        applyPalette();
+        LinearLayout splash=row(true);
+        splash.setBackgroundColor(bg);
+        splash.setGravity(Gravity.CENTER_HORIZONTAL);
+        splash.setPadding(0,getResources().getDisplayMetrics().heightPixels/11,0,0);
+        splash.setFitsSystemWindows(true);
+        addBrand(splash);
+        setContentView(splash);
+        LinearLayout box=panel("欢迎使用"+getApplicationInfo().loadLabel(getPackageManager()));
+        sheet.setCanceledOnTouchOutside(false);
+        sheet.setOnCancelListener(d->finish());
+        paragraph(box,"微澜是一款独立开发的轻量浏览器。首页和偏好设置保存在本机。访问网页时，网站会收到网络请求，并可能保存登录状态。");
         option(box,"用户协议",()->document(1));
-        LinearLayout actions=row(false);box.addView(actions,-1,-2);
-        button(actions,"退出",false,this::finish);
-        button(actions,"进入首页",true,()->{prefs.edit().putBoolean("noticed",true).apply();sheet.dismiss();});
+        separator(box);
+        option(box,"隐私政策",()->document(0));
+        TextView note=caption("点击「同意并继续」，即表示您同意《用户协议》，并已知悉《隐私政策》。",14,ink);
+        note.setLineSpacing(dp(4),1);
+        note.setPadding(dp(3),dp(8),dp(3),dp(12));
+        box.addView(note,-1,-2);
+        LinearLayout actions=row(false);
+        box.addView(actions,-1,-2);
+        button(actions,"不同意并退出",false,this::finish);
+        button(actions,"同意并继续",true,()->{
+            if(isFinishing() || web!=null)return;
+            prefs.edit().putInt("acceptedPolicyVersion",POLICY_VERSION)
+                    .putLong("acceptedAt",System.currentTimeMillis()).remove("noticed").apply();
+            sheet.dismiss();
+            sheet=null;
+            startBrowser();
+        });
     }
 }
